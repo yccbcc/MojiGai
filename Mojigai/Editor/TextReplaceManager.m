@@ -12,6 +12,42 @@
 
 + (NSString *)replaceText:(NSString *)text leftText:(NSString *)leftText rightText:(NSString *)rightText {
 
+    // ===== 替换规则(只跑一轮,右栏整段替换左栏整条) =====
+    // 按组合字符拆分左栏,字与字之间允许夹杂任意空白(空格、\n、\t 等,仅容错匹配);
+    // 匹配到后整段直接换成右栏文本,字间空白丢弃,不保留格式:
+    //   "abc"→"xyz"   "a..bc"→"xyz"   "a\nb c"→"xyz"
+    // 要求左栏字符齐全,缺字不换。
+    if (leftText.length == 0) {
+        return text;
+    }
+
+    // 按组合字符拆分左栏文本(emoji 等多 code unit 字符按一个字处理)
+    NSMutableArray<NSString *> *leftChars = [NSMutableArray array];
+    [leftText enumerateSubstringsInRange:NSMakeRange(0, leftText.length) options:NSStringEnumerationByComposedCharacterSequences usingBlock:^(NSString * _Nullable substring, NSRange substringRange, NSRange enclosingRange, BOOL * _Nonnull stop) {
+        [leftChars addObject:substring];
+    }];
+
+    // 拼匹配正则:每个字转义后按普通文字匹配,字与字之间用 \s* 容错空白
+    NSMutableString *pattern = [NSMutableString string];
+    for (NSUInteger i = 0; i < leftChars.count; i++) {
+        if (i > 0) {
+            [pattern appendString:@"\\s*"];
+        }
+        [pattern appendString:[NSRegularExpression escapedPatternForString:leftChars[i]]];
+    }
+
+    // 替换模板:整段用完整右栏文本;\ 和 $ 需转义,避免被当成模板占位符
+    NSString *template = [rightText stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"];
+    template = [template stringByReplacingOccurrencesOfString:@"$" withString:@"\\$"];
+
+    NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:nil];
+    if (!regex) {
+        return text;
+    }
+    return [regex stringByReplacingMatchesInString:text options:0 range:NSMakeRange(0, text.length) withTemplate:template];
+
+    // ===== 旧的多轮去头级联替换逻辑，暂时注释保留 =====
+    /*
     // 按组合字符拆分左右文本
     NSMutableArray<NSString *> *leftChars = [NSMutableArray array];
     NSMutableArray<NSString *> *rightChars = [NSMutableArray array];
@@ -78,6 +114,7 @@
         }
     }
     return result;
+    */
 }
 
 @end

@@ -39,6 +39,15 @@
     [self reloadDataIfNeeded];
 }
 
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    // 底部按 Home 指示条/安全区补滚动留白:视频超过一屏滚到底时,最后一行能完整露出,
+    // 不被屏幕底部区域压住(sectionInset 只有 8pt,不足以避开底部安全区)
+    CGFloat safeBottom = self.view.safeAreaInsets.bottom;
+    self.collectionView.contentInset = UIEdgeInsetsMake(0, 0, safeBottom, 0);
+    self.collectionView.scrollIndicatorInsets = self.collectionView.contentInset;
+}
+
 // 数据变了才刷新,避免每次进入都重排
 - (void)reloadDataIfNeeded {
     NSArray<NSString *> *latest = [VideoStore videoPathsInFolder:self.folderName];

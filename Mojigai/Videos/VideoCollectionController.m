@@ -32,6 +32,14 @@
 
 #pragma mark - UI
 
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    // 底部按 Home 指示条/安全区补滚动留白:文件夹超过一屏滚到底时,最后一行完整露出,不被底部压住
+    CGFloat safeBottom = self.view.safeAreaInsets.bottom;
+    self.collectionView.contentInset = UIEdgeInsetsMake(0, 0, safeBottom, 0);
+    self.collectionView.scrollIndicatorInsets = self.collectionView.contentInset;
+}
+
 - (void)configNavigationBar {
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"新建"
                                                                               style:UIBarButtonItemStylePlain

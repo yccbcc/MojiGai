@@ -16,9 +16,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface TextReplaceManager : NSObject
 
-/// 把 text 中的左栏文本按规则批量替换为右栏文本，返回替换后的完整文本
+/// 把 text 中的左栏文本整条替换为右栏文本（一轮替换，字间可夹杂任意空白），返回替换后的完整文本
 /// @param text      待替换的原始文本
-/// @param leftText  左栏文本（被替换内容，字符之间可夹杂任意空白）
+/// @param leftText  左栏文本（被替换内容，字符之间可夹杂空格、换行等任意空白）
 /// @param rightText 右栏文本（替换内容）
 + (NSString *)replaceText:(NSString *)text leftText:(NSString *)leftText rightText:(NSString *)rightText;
 
