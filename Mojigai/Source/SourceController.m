@@ -10,6 +10,7 @@
 #import "ReadViewController.h"
 #import "WebBrowserView.h"
 #import "TxtStore.h"
+#import "SettingsViewController.h"
 
 @interface SourceController ()
 @end
@@ -22,7 +23,25 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = [UIColor whiteColor];
+    [self configSettingsEntry];
     [self reloadData];
+}
+
+// 右上角齿轮进入设置页(不再占用列表行)
+- (void)configSettingsEntry {
+    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightMedium];
+    UIImage *icon = [[UIImage systemImageNamed:@"gearshape" withConfiguration:cfg] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    UIBarButtonItem *item = [[UIBarButtonItem alloc] initWithImage:icon
+                                                            style:UIBarButtonItemStylePlain
+                                                           target:self
+                                                           action:@selector(openSettings)];
+    item.accessibilityLabel = @"设置";
+    self.navigationItem.rightBarButtonItem = item;
+}
+
+- (void)openSettings {
+    SettingsViewController *vc = [[SettingsViewController alloc] init];
+    [self.navigationController pushViewController:vc animated:YES];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -82,12 +101,13 @@
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+
     NSString *key = _mArr[indexPath.row][@"key"];
     if ([key hasPrefix:@"http"]) {
         // http 链接(可能是文本网页或视频网页)统一交给全局网页视图
         [WebBrowserView showOnWindowWithURL:_mArr[indexPath.row][@"key"] entry:WebOpenEntrySource];
     } else {
-        ReadViewController *vc = [[ReadViewController alloc] initWithTransitionStyle:UIPageViewControllerTransitionStyleScroll navigationOrientation:UIPageViewControllerNavigationOrientationHorizontal options:@{}];
+        ReadViewController *vc = [[ReadViewController alloc] init];
         vc.row = (int)indexPath.row;
         vc.modalPresentationStyle = UIModalPresentationFullScreen;
         [self presentViewController:vc animated:true completion:nil];

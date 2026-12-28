@@ -9,8 +9,9 @@
 /* Begin PBXBuildFile section */
 		39AFB6CD262018560023AB49 /* HandleSystemFile.m in Sources */ = {isa = PBXBuildFile; fileRef = 39AFB6CB262018550023AB49 /* HandleSystemFile.m */; };
 		4F9EB5AE2A9893B9007E213E /* ReadViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 4F9EB5AD2A9893B9007E213E /* ReadViewController.m */; };
+		3C1D00000000000000000003 /* ReadStyle.m in Sources */ = {isa = PBXBuildFile; fileRef = 3C1D00000000000000000002 /* ReadStyle.m */; };
+		3C1D00000000000000000006 /* SettingsViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 3C1D00000000000000000005 /* SettingsViewController.m */; };
 		4F9EB5B12A989450007E213E /* TxtStore.m in Sources */ = {isa = PBXBuildFile; fileRef = 4F9EB5B02A989450007E213E /* TxtStore.m */; };
-		4F9EB5B42A98A23D007E213E /* PageController.m in Sources */ = {isa = PBXBuildFile; fileRef = 4F9EB5B32A98A23D007E213E /* PageController.m */; };
 		4F9EB5C22A9893B9007E213E /* TextReplaceManager.m in Sources */ = {isa = PBXBuildFile; fileRef = 4F9EB5C12A9893B9007E213E /* TextReplaceManager.m */; };
 		4F9EB5C52A9893B9007E213E /* HTMLTextTool.m in Sources */ = {isa = PBXBuildFile; fileRef = 4F9EB5C42A9893B9007E213E /* HTMLTextTool.m */; };
 		4F9EB5C82A9893B9007E213E /* TSToast.m in Sources */ = {isa = PBXBuildFile; fileRef = 4F9EB5C72A9893B9007E213E /* TSToast.m */; };
@@ -68,10 +69,12 @@
 		39AFB6CC262018560023AB49 /* HandleSystemFile.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = HandleSystemFile.h; sourceTree = "<group>"; };
 		4F9EB5AC2A9893B9007E213E /* ReadViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ReadViewController.h; sourceTree = "<group>"; };
 		4F9EB5AD2A9893B9007E213E /* ReadViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ReadViewController.m; sourceTree = "<group>"; };
+		3C1D00000000000000000001 /* ReadStyle.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ReadStyle.h; sourceTree = "<group>"; };
+		3C1D00000000000000000002 /* ReadStyle.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ReadStyle.m; sourceTree = "<group>"; };
+		3C1D00000000000000000004 /* SettingsViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = SettingsViewController.h; sourceTree = "<group>"; };
+		3C1D00000000000000000005 /* SettingsViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = SettingsViewController.m; sourceTree = "<group>"; };
 		4F9EB5AF2A989450007E213E /* TxtStore.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = TxtStore.h; sourceTree = "<group>"; };
 		4F9EB5B02A989450007E213E /* TxtStore.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = TxtStore.m; sourceTree = "<group>"; };
-		4F9EB5B22A98A23D007E213E /* PageController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PageController.h; sourceTree = "<group>"; };
-		4F9EB5B32A98A23D007E213E /* PageController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = PageController.m; sourceTree = "<group>"; };
 		4F9EB5C02A9893B9007E213E /* TextReplaceManager.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = TextReplaceManager.h; sourceTree = "<group>"; };
 		4F9EB5C12A9893B9007E213E /* TextReplaceManager.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = TextReplaceManager.m; sourceTree = "<group>"; };
 		4F9EB5C32A9893B9007E213E /* HTMLTextTool.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = HTMLTextTool.h; sourceTree = "<group>"; };
@@ -183,8 +186,10 @@
 				SC0000000000000000000D02 /* SourceController.m */,
 				4F9EB5AC2A9893B9007E213E /* ReadViewController.h */,
 				4F9EB5AD2A9893B9007E213E /* ReadViewController.m */,
-				4F9EB5B22A98A23D007E213E /* PageController.h */,
-				4F9EB5B32A98A23D007E213E /* PageController.m */,
+				3C1D00000000000000000001 /* ReadStyle.h */,
+				3C1D00000000000000000002 /* ReadStyle.m */,
+				3C1D00000000000000000004 /* SettingsViewController.h */,
+				3C1D00000000000000000005 /* SettingsViewController.m */,
 				4F9EB5AF2A989450007E213E /* TxtStore.h */,
 				4F9EB5B02A989450007E213E /* TxtStore.m */,
 			);
@@ -548,6 +553,8 @@
 				DL12000000000000000000A3 /* M3U8DownloadController.m in Sources */,
 				AC0000000000000000000B03 /* AccessControlController.m in Sources */,
 				4F9EB5AE2A9893B9007E213E /* ReadViewController.m in Sources */,
+				3C1D00000000000000000003 /* ReadStyle.m in Sources */,
+				3C1D00000000000000000006 /* SettingsViewController.m in Sources */,
 				D53ABE752583803F006C45E1 /* ReadTxtManager.m in Sources */,
 				39AFB6CD262018560023AB49 /* HandleSystemFile.m in Sources */,
 				4F9EB5B12A989450007E213E /* TxtStore.m in Sources */,
@@ -557,7 +564,6 @@
 				SD00000000000000000000E3 /* SceneDelegate.m in Sources */,
 				CW00000000000000000000F3 /* UIWindow+CurrentWindow.m in Sources */,
 				4FDC45F0307CCDA300AD3894 /* ConvertVideoFormat.m in Sources */,
-				4F9EB5B42A98A23D007E213E /* PageController.m in Sources */,
 				4F9EB5C22A9893B9007E213E /* TextReplaceManager.m in Sources */,
 				4F9EB5C52A9893B9007E213E /* HTMLTextTool.m in Sources */,
 				4F9EB5C82A9893B9007E213E /* TSToast.m in Sources */,

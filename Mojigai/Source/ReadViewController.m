@@ -8,17 +8,36 @@
 
 #import "ReadViewController.h"
 #import "TxtStore.h"
-#import "PageController.h"
+#import "ReadStyle.h"
 
-@interface ReadViewController () <UIGestureRecognizerDelegate>
+/*
+ 阅读器(滚动式)
+ 版式:左右 24pt 页边距、约 1.6 倍行高、段间距、首行缩进两字、微字距;字号与底色固定,
+ 不再提供调节。正文占满顶栏以下的全部高度,不加标题、不加底部工具条。
+ 控制层:点击正文切换沉浸,顶部毛玻璃栏只有返回箭头 + 进度滑块。
+ 注:原 UIPageViewController + PageController 分页实现已移除,后续需要再重写。
+ */
 
-@property(retain, nonatomic) UISlider* readerSlider;
+#pragma mark - 版式常量
+
+static const CGFloat kReaderTopGap      = 12.0;   // 正文与顶栏的间距
+static const CGFloat kReaderBottomGap   = 16.0;   // 正文与底部的间距
+static const CGFloat kReaderNavHeight   = 44.0;
+
+// 版式(左右页边距、字号、行高)由设置页的"文字样式"决定,见 ReadStyle
+
+@interface ReadViewController () <UIGestureRecognizerDelegate, UITextViewDelegate>
+
 @property (nonatomic, strong) NSMutableArray *udData;
 @property (nonatomic, strong) NSMutableDictionary *oriDict;
-@property (nonatomic, strong) NSArray *pages;
-@property (nonatomic, strong) UIView *readerNavBar;
-@property (nonatomic, strong) UIView *readerToolbar;
+
+@property (nonatomic, strong) UITextView *textView;
+@property (nonatomic, strong) UIVisualEffectView *navBar;
+@property (nonatomic, strong) UISlider *readerSlider;
+
 @property (nonatomic, assign) BOOL chromeVisible;
+@property (nonatomic, assign) CFTimeInterval lastSliderUpdate;   // 进度条回调节流时间戳
+@property (nonatomic, assign) BOOL restoredPosition;                 // 是否已完成首次阅读位置恢复
 
 @end
 
@@ -26,42 +45,26 @@
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.dataSource = self;
-    self.delegate = self;
+    self.view.backgroundColor = [self bgColor];
+
+    [self.view addSubview:self.textView];
+    [self reloadText];
+
     [self configNavigationBar];
-    [self configToolbar];
     [self setupTapGesture];
-    [self handleViewControllers];
-    [self applyCurrentStyle];   // 应用主题/字号到阅读器上下文
+
+    [self setChromeVisible:YES animated:NO];
+
+    // 首帧先隐藏正文与顶栏,等阅读位置恢复后再显示,避免"从顶部跳到上次位置"
+    self.textView.alpha = 0.0;
+    self.navBar.alpha = 0.0;
 }
 
-- (void)viewWillAppear:(BOOL)animated{
-    [super viewWillAppear:animated];
-    if (self.readerSlider) {
-        self.readerSlider.value = [self oriSliderValue];
-    }
-    // 翻页模式:恢复上次所在页
-    if ([self curReadType] == 1 && self.readerSlider) {
-        [self pressSlider:self.readerSlider];
-    }
-}
-
-- (void)viewDidAppear:(BOOL)animated{
+- (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
-    // 滚动模式:恢复上次阅读位置(offsety)
-    if ([self curReadType] == 0) {
-        PageController *page = [self viewControllers].firstObject;
-        UITextView *tv = page.readTXTView;
-        CGFloat off = [self curOffSet];
-        if (tv && off > 0) {
-            CGFloat span = tv.contentSize.height - tv.frame.size.height;
-            CGFloat target = (span > 0) ? MIN(off, span) : 0;
-            [tv setContentOffset:CGPointMake(0, target) animated:false];
-        }
-    }
+    [self revealAfterRestoreIfNeeded];   // 兜底:正常情况下早在布局阶段已恢复
 }
 
-// 布局完成后按安全区摆放顶栏/滑块/底部工具栏(顶部刘海区 + 底部 Home 指示条)
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGFloat w = self.view.bounds.size.width;
@@ -69,146 +72,176 @@
     CGFloat top = self.view.safeAreaInsets.top;
     CGFloat bottom = self.view.safeAreaInsets.bottom;
 
-    // 顶栏
-    self.readerNavBar.frame = CGRectMake(0, 0, w, top + 44);
-    UIButton *backBtn = [self.view viewWithTag:2010];
-    backBtn.frame = CGRectMake(0, top, 60, 44);
-    self.readerSlider.frame = CGRectMake(60, top, w - 120, 44);
-    UIButton *switchBtn = [self.view viewWithTag:2011];
-    switchBtn.frame = CGRectMake(w - 60, top, 60, 44);
+    // 顶栏:刘海区 + 44pt,只有返回箭头和进度滑块
+    CGFloat navH = top + kReaderNavHeight;
+    self.navBar.frame = CGRectMake(0, 0, w, navH);
+    UIButton *backBtn = [self.navBar.contentView viewWithTag:2010];
+    backBtn.frame = CGRectMake(6, top, 44, kReaderNavHeight);
+    self.readerSlider.frame = CGRectMake(50, top, w - 50 - 16, kReaderNavHeight);
 
-    // 底部工具栏(含安全区): A- / A+ / 主题
-    CGFloat barH = 50;
-    self.readerToolbar.frame = CGRectMake(0, h - bottom - barH, w, barH + bottom);
-    CGFloat btnW = w / 3.0;
-    for (NSInteger i = 0; i < 3; i++) {
-        UIButton *b = (UIButton *)[self.readerToolbar viewWithTag:(2020 + i)];
-        b.frame = CGRectMake(i * btnW, 0, btnW, barH);
+    // 正文:顶栏下方到安全区底部,占满整个高度
+    CGFloat textY = top + kReaderNavHeight + kReaderTopGap;
+    CGFloat textH = h - textY - bottom - kReaderBottomGap;
+    CGFloat sideInset = [ReadStyle sideInset];
+    self.textView.frame = CGRectMake(sideInset, textY,
+                                     w - sideInset * 2,
+                                     MAX(textH, 80));
+
+    // 帧尺寸定下来之后再恢复位置并显示,此时还没上屏
+    [self revealAfterRestoreIfNeeded];
+}
+
+// 首次恢复阅读位置 + 淡入。必须在正文排版区域确定后执行,否则 contentSize 还是旧布局
+- (void)revealAfterRestoreIfNeeded {
+    if (self.restoredPosition) return;
+    // 版面尚未算完(有内容但 contentSize 还没出来)时留给下一次布局;
+    // 短内容没有可滚动高度属于正常情况,不能因此一直不显示
+    if (self.textView.text.length > 0 && self.textView.contentSize.height <= 0) return;
+
+    [self.textView.layoutManager ensureLayoutForTextContainer:self.textView.textContainer];
+    [self.textView layoutIfNeeded];
+    [self restoreReadingPosition];
+
+    self.restoredPosition = YES;
+    [UIView animateWithDuration:0.12 animations:^{
+        self.textView.alpha = 1.0;
+        self.navBar.alpha = self.chromeVisible ? 1.0 : 0.0;
+    }];
+}
+
+#pragma mark - 正文排版
+
+- (UITextView *)textView {
+    if (!_textView) {
+        _textView = [[UITextView alloc] initWithFrame:CGRectZero];
+        _textView.editable = NO;
+        _textView.selectable = YES;          // 允许选中/复制
+        _textView.scrollEnabled = YES;
+        _textView.alwaysBounceVertical = YES;
+        _textView.showsVerticalScrollIndicator = NO;
+        _textView.backgroundColor = [self bgColor];
+        _textView.textColor = [self textColor];
+        _textView.textContainerInset = UIEdgeInsetsZero;
+        _textView.textContainer.lineFragmentPadding = 0;
+        _textView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+        _textView.delegate = self;   // 滚动回调经 UITextViewDelegate(UIScrollViewDelegate) 转发到本类
+    }
+    return _textView;
+}
+
+- (UIColor *)bgColor {
+    return [ReadStyle paperColor];
+}
+
+- (UIColor *)textColor {
+    return [ReadStyle inkColor];
+}
+
+- (NSDictionary *)textAttributes {
+    CGFloat size = [ReadStyle fontSize];
+    NSMutableParagraphStyle *p = [[NSMutableParagraphStyle alloc] init];
+    p.lineHeightMultiple = [ReadStyle lineHeightMultiple];   // 总行高 = 字号 x 倍数,段落间距保持为 0
+    p.paragraphSpacing = 0;
+    p.firstLineHeadIndent = size * 2;           // 首行缩进两字
+    p.headIndent = 0;
+    p.alignment = NSTextAlignmentLeft;          // 中文左对齐是主流(两端对齐在 CJK 下易出现字距不均)
+    p.lineBreakMode = NSLineBreakByCharWrapping;         // 中文按字断行,避免英文式断词
+    p.lineBreakStrategy = NSLineBreakStrategyPushOut;    // 行末标点尽量推挤出去,近似"避头尾"
+    return @{
+        NSFontAttributeName: [UIFont systemFontOfSize:size],  // 中文环境下即苹方
+        NSParagraphStyleAttributeName: p                       // 正文字距保持 0,与主流阅读器一致
+    };
+}
+
+- (void)reloadText {
+    NSString *text = [self curOriginString] ?: @"";
+    NSAttributedString *attr = [[NSAttributedString alloc] initWithString:text attributes:[self textAttributes]];
+    self.textView.attributedText = attr;
+    self.textView.textColor = [self textColor];
+    [self.textView.layoutManager ensureLayoutForTextContainer:self.textView.textContainer];
+    [self.textView layoutIfNeeded];
+}
+
+- (CGFloat)maxOffsetSpan {
+    CGFloat span = self.textView.contentSize.height - self.textView.bounds.size.height;
+    return span > 0 ? span : 0;
+}
+
+- (CGFloat)currentRatio {
+    CGFloat span = [self maxOffsetSpan];
+    if (span <= 0) return 0;
+    return MAX(0, MIN(1, self.textView.contentOffset.y / span));
+}
+
+- (void)restoreReadingPosition {
+    CGFloat span = [self maxOffsetSpan];
+    if (span <= 0) return;
+    CGFloat off = [self curOffSet];
+    if (off <= 0) {
+        // 兼容旧的分页模式条目:只有 sliderValue 时按比例换算
+        CGFloat ratio = [self curSliderValue];
+        if (ratio > 0) off = ratio * span;
+    }
+    off = MAX(0, MIN(off, span));
+    [self.textView setContentOffset:CGPointMake(0, off) animated:NO];
+    self.readerSlider.value = [self currentRatio];
+}
+
+#pragma mark - 滚动 / 进度
+
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+    if (self.readerSlider.isTracking) return;
+
+    // 节流:限制到约 10 次/秒,减少高频写值
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - self.lastSliderUpdate < 1.0 / 10.0) return;
+    self.lastSliderUpdate = now;
+
+    // 抖动根源是亚像素:浮点比例每帧都在变,拇指按像素取整后就会左右来回跳 1px。
+    // 这里把比例对齐到滑块可走行程的整像素档位,只有真正翻过 1pt 才更新一次。
+    CGFloat travel = MAX(CGRectGetWidth(self.readerSlider.bounds) - 14.0, 1.0);   // 扣掉拇指直径
+    CGFloat ratio = [self currentRatio];
+    CGFloat quantized = round(ratio * travel) / travel;
+    if (fabs(quantized - self.readerSlider.value) > 0.5 / travel) {
+        self.readerSlider.value = quantized;
     }
 }
 
-#pragma mark - 时序修复:预置首页内容再 setViewControllers
-
-- (void)handleViewControllers{
-    PageController *page1 = [[PageController alloc] init];
-    PageController *page2 = [[PageController alloc] init];
-    PageController *page3 = [[PageController alloc] init];
-    // 滚动事件转发给阅读器:滚动模式下滑块跟随进度
-    page1.scrollDelegate = self;
-    page2.scrollDelegate = self;
-    page3.scrollDelegate = self;
-    [self applyStyleToPage:page1];
-    page1.index = 0;
-    [self refreshContent:0 controller:page1];
-    self.pages = @[page1,page2,page3];
-    [self setViewControllers:@[page1] direction:UIPageViewControllerNavigationDirectionForward animated:true completion:nil];
+- (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate {
+    if (!decelerate) [self syncSliderToCurrentPosition];
 }
 
-#pragma mark - UIPageViewControllerDataSource
-
-- (UIViewController *)pageViewController:(UIPageViewController *)pageViewController viewControllerBeforeViewController:(UIViewController *)viewController{
-    if (!self.oriDict) return nil;
-    if ([self curReadType] == 0) return nil;   // 滚动模式:禁止横向翻页(索引可能残留,强制拦截)
-    PageController *curVC = (PageController *)viewController;
-    if(curVC.index <= 0){
-        return nil;
-    }
-    NSUInteger curIndex = [self.pages indexOfObject:viewController];
-    PageController *beforeVC = curIndex > 0 ? _pages[curIndex - 1] : _pages.lastObject;
-    beforeVC.index = curVC.index - 1;
-    [self refreshContent:beforeVC.index controller:beforeVC];
-    return beforeVC;
+- (void)scrollViewDidEndDecelerating:(UIScrollView *)scrollView {
+    [self syncSliderToCurrentPosition];
 }
 
-- (UIViewController *)pageViewController:(UIPageViewController *)pageViewController viewControllerAfterViewController:(UIViewController *)viewController{
-    if (!self.oriDict) return nil;
-    if ([self curReadType] == 0) return nil;   // 滚动模式:禁止横向翻页
-    PageController *curVC = (PageController *)viewController;
-    NSArray *dataArr = [self curReadType] == 0 ? @[[self curOriginString]] : [self curPageArray];
-    if (dataArr.count == 0) return nil;
-    if(curVC.index >= dataArr.count - 1){
-        return nil;
-    }
-    NSUInteger curIndex = [self.pages indexOfObject:viewController];
-    PageController *afterVC = curIndex < _pages.count - 1 ? _pages[curIndex + 1] : _pages.firstObject;
-    afterVC.index = curVC.index + 1;
-    [self refreshContent:afterVC.index controller:afterVC];
-    return afterVC;
+// 滚动停止后把滑块落到精确位置,避免停在档位之间
+- (void)syncSliderToCurrentPosition {
+    self.lastSliderUpdate = 0;
+    CGFloat travel = MAX(CGRectGetWidth(self.readerSlider.bounds) - 14.0, 1.0);
+    CGFloat ratio = [self currentRatio];
+    self.readerSlider.value = round(ratio * travel) / travel;
 }
 
-- (void)refreshContent:(int)pageIndex controller:(PageController *)controller{
-    if (!self.oriDict) {
-        controller.content = @"";
-        return;
-    }
-    NSArray *dataArr = [self curReadType] == 0 ? @[[self curOriginString]] : [self curPageArray];
-    if (pageIndex < 0 || pageIndex >= dataArr.count) return;
-    controller.content = dataArr[pageIndex];
-}
-
-- (void)pageViewController:(UIPageViewController *)pageViewController didFinishAnimating:(BOOL)finished previousViewControllers:(NSArray<UIViewController *> *)previousViewControllers transitionCompleted:(BOOL)completed{
-    if(completed && [self curReadType] == 1){
-        PageController *curVC = (PageController *)pageViewController.viewControllers.firstObject;
-        NSArray *dataArr = [self curPageArray];
-        if (dataArr.count > 1) {
-            self.readerSlider.value = MAX(curVC.index * 1.0 / (dataArr.count - 1), 0);
-        }
-    }
-}
-
-#pragma mark - scrollview代理
-
-- (void)scrollViewDidScroll:(UIScrollView *)scrollView{
-    if(_readerSlider.isHighlighted){
-        return;
-    }
-    if([self curReadType] == 0){
-        CGFloat span = scrollView.contentSize.height - scrollView.frame.size.height;
-        if (span <= 0) return;
-        float value = (scrollView.contentOffset.y * 1.0) / span;
-        value = MAX(0, MIN(1, value));
-        // 节流:值变化超过阈值才更新,滤掉高频微调导致的滑块抖动
-        if (fabs(value - _readerSlider.value) > 0.001) {
-            _readerSlider.value = value;
-        }
-    }
-}
-
-#pragma mark - slider代理
-
-- (void) pressSlider:(UISlider*) slider {
-    if([self curReadType] == 0){
-        PageController *page = [self viewControllers][0];
-        CGFloat span = page.readTXTView.contentSize.height - page.readTXTView.frame.size.height;
-        if (span > 0) {
-            [page.readTXTView setContentOffset:CGPointMake(0, span * slider.value) animated:false];
-        }
-    }else if([self curReadType] == 1){
-        PageController *page = [self viewControllers][0];
-        NSArray *dataArr = [self curPageArray];
-        if (dataArr.count < 2) return;
-        int nIndex = MAX((int)((dataArr.count - 1) * slider.value), 0);
-        if(page.index == nIndex){
-            return;
-        }
-        page.index = nIndex;
-        [self setViewControllers:@[page] direction:UIPageViewControllerNavigationDirectionForward animated:false completion:nil];
-        [self refreshContent:nIndex controller:page];
+- (void)pressSlider:(UISlider *)slider {
+    CGFloat span = [self maxOffsetSpan];
+    if (span > 0) {
+        [self.textView setContentOffset:CGPointMake(0, span * slider.value) animated:NO];
     }
 }
 
 #pragma mark - Data
 
-- (NSMutableArray *)udData{
-    if(!_udData){
+- (NSMutableArray *)udData {
+    if (!_udData) {
         NSArray *saved = [[NSUserDefaults standardUserDefaults] valueForKey:@"names"];
         _udData = ([saved isKindOfClass:[NSArray class]]) ? [saved mutableCopy] : [NSMutableArray array];
     }
     return _udData;
 }
 
-- (NSMutableDictionary *)oriDict{
-    if(!_oriDict){
+- (NSMutableDictionary *)oriDict {
+    if (!_oriDict) {
         // 越界判空:Source 列表变化/条目被删时 row 可能失效,返回 nil 避免崩溃
         if (self.row < 0 || self.row >= self.udData.count) {
             return nil;
@@ -218,311 +251,133 @@
     return _oriDict;
 }
 
-- (NSString *)curOriginString{
+- (NSString *)curOriginString {
     return [TxtStore readValueForEntry:self.oriDict] ?: @"";
 }
 
-- (int)curReadType{
-    return [self.oriDict[@"readType"] intValue];
-}
-
-- (CGFloat)curOffSet{
+- (CGFloat)curOffSet {
     return [self.oriDict[@"offsety"] floatValue];
 }
 
-- (CGFloat)oriSliderValue{
+- (CGFloat)curSliderValue {
     return [self.oriDict[@"sliderValue"] floatValue];
 }
 
-- (NSArray *)curPageArray{
-    NSArray *pages = [TxtStore readPagesForEntry:self.oriDict];
-    return pages ?: @[];
-}
-
 // 写回当前条目(通用)
-- (void)persistCurrentDict{
+- (void)persistCurrentDict {
     if (!self.oriDict || self.row < 0 || self.row >= self.udData.count) return;
     [self.udData removeObjectAtIndex:self.row];
     [self.udData insertObject:self.oriDict atIndex:self.row];
     [[NSUserDefaults standardUserDefaults] setObject:self.udData forKey:@"names"];
 }
 
-- (void)refreshReadType:(int)type{
+// 退出时保存:偏移量 + 进度比例
+- (void)saveCurrentProgress {
     if (!self.oriDict) return;
-    PageController *visible = [self viewControllers].firstObject;
-
-    if (type == 1) {
-        // 分页模式:确保有分页数据;布局未就绪或分不出页则保持当前模式,避免进入空白分页
-        if (![self ensurePagingData]) {
-            return;
-        }
-    }
-
-    self.oriDict[@"readType"] = [NSString stringWithFormat:@"%d",type];
-    [self persistCurrentDict];
-
-    // 切换模式后:进度条归零(两种模式都回到起点/第一页)
-    if (self.readerSlider) {
-        self.readerSlider.value = 0;
-    }
-
-    // 重置当前可见页到新模式的起点(索引 0),并刷新内容
-    if (visible) {
-        visible.index = 0;
-        [self refreshContent:0 controller:visible];
-    }
-}
-
-// 保证分页数据存在;返回 YES 表示当前可用
-- (BOOL)ensurePagingData{
-    if ([self curPageArray].count > 0) return YES;
-    PageController *page = [self viewControllers].firstObject;
-    // 用文本框实际排版区域(已扣 textContainerInset),保证每页内容正好放得下、不超屏
-    CGSize cs = page.readTXTView.textContainer.size;
-    if (cs.width <= 0 || cs.height <= 0) return NO;
-    NSArray *pages = [TxtStore pagingWithContentString:[self curOriginString]
-                                             contentSize:cs
-                                          textAttribute:@{NSFontAttributeName: [UIFont fontWithName:@"PingFang TC" size:[self currentFontSize]]}];
-    if (pages.count == 0) return NO;
-    [TxtStore savePages:pages forEntry:self.oriDict];
-    return YES;
-}
-
-// 字号/主题变化后强制按当前尺寸+字号重新分页;失败(布局未就绪/空文本)保留旧缓存,避免空白
-- (void)forceRepaginate{
-    PageController *page = [self viewControllers].firstObject;
-    // 用文本框实际排版区域(已扣 textContainerInset),保证每页内容正好放得下、不超屏
-    CGSize cs = page.readTXTView.textContainer.size;
-    if (cs.width <= 0 || cs.height <= 0) return;
-    NSArray *pages = [TxtStore pagingWithContentString:[self curOriginString]
-                                             contentSize:cs
-                                          textAttribute:@{NSFontAttributeName: [UIFont fontWithName:@"PingFang TC" size:[self currentFontSize]]}];
-    if (pages.count == 0) return;
-    [TxtStore savePages:pages forEntry:self.oriDict];
-}
-
-#pragma mark - 字号 / 主题 / 进度
-
-// 字号(读写 NSUserDefaults)
-- (CGFloat)currentFontSize{
-    CGFloat s = [[NSUserDefaults standardUserDefaults] floatForKey:@"readerFontSize"];
-    return (s > 0) ? s : 20;
-}
-- (void)saveFontSize:(CGFloat)s{
-    [[NSUserDefaults standardUserDefaults] setFloat:s forKey:@"readerFontSize"];
-}
-
-- (NSInteger)currentThemeIndex{
-    NSInteger i = [[NSUserDefaults standardUserDefaults] integerForKey:@"readerTheme"];
-    return (i < 0 || i >= 4) ? 0 : i;
-}
-- (NSArray *)themeNames{ return @[@"米白", @"纯白", @"护眼", @"夜间"]; }
-- (UIColor *)themeBgForIndex:(NSInteger)i{
-    switch (i) {
-        case 1: return [UIColor whiteColor];
-        case 2: return [UIColor colorWithRed:0.93f green:0.98f blue:0.93f alpha:1.00f];
-        case 3: return [UIColor colorWithRed:0.12f green:0.13f blue:0.15f alpha:1.00f];
-        case 0:
-        default: return [UIColor colorWithRed:1.00f green:0.97f blue:0.85f alpha:1.00f];
-    }
-}
-- (UIColor *)themeTextForIndex:(NSInteger)i{
-    switch (i) {
-        case 3: return [UIColor colorWithRed:0.85f green:0.85f blue:0.85f alpha:1.00f];
-        case 2: return [UIColor colorWithRed:0.10f green:0.30f blue:0.10f alpha:1.00f];
-        case 0:
-        case 1:
-        default: return [UIColor colorWithRed:0.22f green:0.22f blue:0.22f alpha:1.00f];
-    }
-}
-
-// 把当前主题/字号写入页面属性(页面视图未加载时仅设属性,加载后由 viewDidLoad 应用)
-- (void)applyStyleToPage:(PageController *)page{
-    page.fontSize = [self currentFontSize];
-    page.readerBgColor = [self themeBgForIndex:[self currentThemeIndex]];
-    page.readerTextColor = [self themeTextForIndex:[self currentThemeIndex]];
-}
-
-// 主题/字号变更:应用到阅读器自身与可见页;分页模式重算分页
-- (void)applyCurrentStyle{
-    NSInteger ti = [self currentThemeIndex];
-    UIColor *bg = [self themeBgForIndex:ti];
-    UIColor *txt = [self themeTextForIndex:ti];
-    CGFloat fs = [self currentFontSize];
-
-    self.view.backgroundColor = bg;
-    self.readerNavBar.backgroundColor = bg;
-    self.readerToolbar.backgroundColor = bg;
-    [self updateThemeButton];
-
-    // 应用到全部(含被复用的)页面,避免翻页后只有当前页变色
-    for (PageController *page in self.pages) {
-        page.fontSize = fs;
-        page.readerBgColor = bg;
-        page.readerTextColor = txt;
-        [page applyStyle];
-    }
-
-    // 分页模式:字号变化会改变分页边界,按当前字号重新分页(失败则保留旧缓存,避免空白)
-    if ([self curReadType] == 1) {
-        [self forceRepaginate];
-        PageController *visible = [self viewControllers].firstObject;
-        if (visible) {
-            visible.index = 0;
-            [self refreshContent:0 controller:visible];
-        }
-    }
-}
-
-- (void)updateThemeButton{
-    UIButton *b = (UIButton *)[self.readerToolbar viewWithTag:2022];
-    if (b) {
-        [b setTitle:[self themeNames][[self currentThemeIndex]] forState:UIControlStateNormal];
-        [b setTitleColor:[self themeTextForIndex:[self currentThemeIndex]] forState:UIControlStateNormal];
-    }
-}
-
-- (void)fontMinusClick{
-    CGFloat s = [self currentFontSize] - 2;
-    if (s < 14) s = 14;
-    [self saveFontSize:s];
-    [self applyCurrentStyle];
-}
-- (void)fontPlusClick{
-    CGFloat s = [self currentFontSize] + 2;
-    if (s > 28) s = 28;
-    [self saveFontSize:s];
-    [self applyCurrentStyle];
-}
-- (void)themeClick{
-    NSInteger i = [self currentThemeIndex];
-    i = (i + 1) % 4;
-    [[NSUserDefaults standardUserDefaults] setInteger:i forKey:@"readerTheme"];
-    [self applyCurrentStyle];
-}
-
-#pragma mark - 进度保存
-
-// 退出时保存:滚动模式记 offsety,统一记 sliderValue
-- (void)saveCurrentProgress{
-    if (!self.oriDict) return;
-    if ([self curReadType] == 0) {
-        PageController *page = [self viewControllers].firstObject;
-        if (page.readTXTView) {
-            self.oriDict[@"offsety"] = [NSString stringWithFormat:@"%f", page.readTXTView.contentOffset.y];
-        }
-    }
+    self.oriDict[@"offsety"] = [NSString stringWithFormat:@"%f", self.textView.contentOffset.y];
     self.oriDict[@"sliderValue"] = [NSString stringWithFormat:@"%f", self.readerSlider.value];
     [self persistCurrentDict];
 }
 
 #pragma mark - UI
 
-- (void)configNavigationBar{
-    UIView *navBar = [[UIView alloc] initWithFrame:CGRectZero];
-    [self.view addSubview:navBar];
-    self.readerNavBar = navBar;
+- (void)configNavigationBar {
+    UIVisualEffectView *nav = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialLight]];
+    [self.view addSubview:nav];
+    self.navBar = nav;
 
-    // 控件收进 navBar,便于整体显隐(沉浸式控制层)
-    UIButton *btn2 = [[UIButton alloc] initWithFrame:CGRectZero];
-    btn2.tag = 2010;
-    [btn2 addTarget:self action:@selector(back) forControlEvents:UIControlEventTouchUpInside];
-    [btn2 setTitleColor:UIColor.linkColor forState:UIControlStateNormal];
-    [btn2 setTitle:@"Back" forState:UIControlStateNormal];
-    btn2.titleLabel.font = [UIFont systemFontOfSize:14];
-    [navBar addSubview:btn2];
+    UIButton *backBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    backBtn.tag = 2010;
+    backBtn.tintColor = [self textColor];
+    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightSemibold];
+    UIImage *chevron = [[UIImage systemImageNamed:@"chevron.left" withConfiguration:cfg] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    [backBtn setImage:chevron forState:UIControlStateNormal];
+    [backBtn addTarget:self action:@selector(back) forControlEvents:UIControlEventTouchUpInside];
+    [nav.contentView addSubview:backBtn];
 
-    [navBar addSubview:self.readerSlider];
-
-    UIButton *btn3 = [[UIButton alloc] initWithFrame:CGRectZero];
-    btn3.tag = 2011;
-    [btn3 addTarget:self action:@selector(switchType) forControlEvents:UIControlEventTouchUpInside];
-    [btn3 setTitle:@"Switch" forState:UIControlStateNormal];
-    [btn3 setTitleColor:UIColor.linkColor forState:UIControlStateNormal];
-    btn3.titleLabel.font = [UIFont systemFontOfSize:14];
-    [navBar addSubview:btn3];
+    // 进度滑块:占用原"标题"位置,极简轨道 + 小圆点
+    UISlider *slider = [[UISlider alloc] initWithFrame:CGRectZero];
+    slider.minimumValue = 0;
+    slider.maximumValue = 1;
+    slider.minimumTrackTintColor = [[self textColor] colorWithAlphaComponent:0.55f];
+    slider.maximumTrackTintColor = [[self textColor] colorWithAlphaComponent:0.12f];
+    [slider setThumbImage:[self thumbImageWithDiameter:14] forState:UIControlStateNormal];
+    [slider setThumbImage:[self thumbImageWithDiameter:14] forState:UIControlStateHighlighted];
+    [slider addTarget:self action:@selector(pressSlider:) forControlEvents:UIControlEventValueChanged];
+    [nav.contentView addSubview:slider];
+    self.readerSlider = slider;
 }
 
-- (void)configToolbar{
-    UIView *toolbar = [[UIView alloc] initWithFrame:CGRectZero];
-    [self.view addSubview:toolbar];
-    self.readerToolbar = toolbar;
-
-    NSArray *titles  = @[@"A-", @"A+", @"主题"];
-    NSArray *actions = @[NSStringFromSelector(@selector(fontMinusClick)),
-                         NSStringFromSelector(@selector(fontPlusClick)),
-                         NSStringFromSelector(@selector(themeClick))];
-    for (NSInteger i = 0; i < 3; i++) {
-        UIButton *b = [[UIButton alloc] initWithFrame:CGRectZero];
-        b.tag = 2020 + i;
-        [b setTitle:titles[i] forState:UIControlStateNormal];
-        [b setTitleColor:UIColor.linkColor forState:UIControlStateNormal];
-        b.titleLabel.font = [UIFont boldSystemFontOfSize:16];
-        SEL sel = NSSelectorFromString(actions[i]);
-        [b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
-        [toolbar addSubview:b];
-    }
-    [self updateThemeButton];
+- (UIImage *)thumbImageWithDiameter:(CGFloat)d {
+    CGRect rect = CGRectMake(0, 0, d, d);
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:rect.size];
+    UIColor *fill = [self textColor];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        CGContextRef c = ctx.CGContext;
+        [fill setFill];
+        CGContextFillEllipseInRect(c, CGRectInset(rect, 1, 1));
+    }];
 }
 
 #pragma mark - 点击切换控制层(沉浸式)
 
-- (void)setupTapGesture{
+- (void)setupTapGesture {
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(toggleChrome)];
     tap.cancelsTouchesInView = NO;
     tap.delegate = self;
     [self.view addGestureRecognizer:tap];
-    self.chromeVisible = YES;
 }
 
-// 顶栏/工具栏上的控件(按钮、滑块)直接响应,不触发展开/收起
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch{
+// 顶栏上的控件直接响应;顶栏空白处也不触发显隐
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
     UIView *v = touch.view;
-    if ([v isKindOfClass:[UIControl class]]) {
-        return NO;
-    }
+    if ([v isKindOfClass:[UIControl class]]) return NO;
+    if ([v isDescendantOfView:self.navBar]) return NO;
     return YES;
 }
 
-- (void)toggleChrome{
-    self.chromeVisible = !self.chromeVisible;
-    if (self.chromeVisible) {
-        self.readerNavBar.hidden = NO;
-        self.readerToolbar.hidden = NO;
+- (void)toggleChrome {
+    [self setChromeVisible:!self.chromeVisible animated:YES];
+}
+
+- (void)setChromeVisible:(BOOL)visible animated:(BOOL)animated {
+    self.chromeVisible = visible;
+    if (visible) {
+        self.navBar.hidden = NO;
     }
-    [UIView animateWithDuration:0.25 animations:^{
-        self.readerNavBar.alpha = self.chromeVisible ? 1.0 : 0.0;
-        self.readerToolbar.alpha = self.chromeVisible ? 1.0 : 0.0;
-    } completion:^(BOOL finished){
-        if (!self.chromeVisible) {
-            self.readerNavBar.hidden = YES;
-            self.readerToolbar.hidden = YES;
+    void (^anim)(void) = ^{
+        self.navBar.alpha = visible ? 1.0 : 0.0;
+    };
+    void (^done)(BOOL) = ^(BOOL finished) {
+        if (!visible) {
+            self.navBar.hidden = YES;
         }
-    }];
+    };
+    if (animated) {
+        [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionCurveEaseOut
+                         animations:anim completion:done];
+    } else {
+        anim();
+        done(YES);
+    }
+    [self setNeedsUpdateOfHomeIndicatorAutoHidden];
 }
 
-- (void)back{
+#pragma mark - Actions
+
+- (void)back {
     [self saveCurrentProgress];
-    [self dismissViewControllerAnimated:true completion:nil];
-}
-- (void)switchType{
-    if([self curReadType] == 0){
-        [self refreshReadType:1];
-    }else if ([self curReadType] == 1){
-        [self refreshReadType:0];
-    }
+    [self dismissViewControllerAnimated:YES completion:nil];
 }
 
-- (UISlider *)readerSlider {
-    if (_readerSlider == nil) {
-        _readerSlider = [[UISlider alloc] initWithFrame:CGRectZero];
-        _readerSlider.maximumValue = 1;
-        _readerSlider.minimumValue = 0;
-        _readerSlider.minimumTrackTintColor = [UIColor blueColor];
-        _readerSlider.maximumTrackTintColor = [UIColor greenColor];
-        [_readerSlider addTarget:self action:@selector(pressSlider:) forControlEvents:UIControlEventValueChanged];
-    }
-    return _readerSlider;
+#pragma mark - 系统外观
+
+- (UIStatusBarStyle)preferredStatusBarStyle {
+    return UIStatusBarStyleDarkContent;
+}
+
+- (BOOL)prefersHomeIndicatorAutoHidden {
+    return !self.chromeVisible;
 }
 
 @end
