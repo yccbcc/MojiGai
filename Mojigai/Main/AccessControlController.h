@@ -16,6 +16,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface AccessControlController : UIViewController
 
+/// 构建主页(导航壳):MainController + 统一导航栏外观,供门禁通过后及模拟器调试跳过门禁时复用
++ (UIViewController *)mainNavigationController;
+
 @end
 
 NS_ASSUME_NONNULL_END

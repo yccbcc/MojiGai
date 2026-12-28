@@ -216,8 +216,8 @@
     }
 }
 
-// 通过校验后切换根控制器:导航控制器 + MainController 主页
-- (void)enterViewController {
+// 构建主页(导航壳):导航控制器 + MainController 主页
++ (UIViewController *)mainNavigationController {
     MainController *main = [[MainController alloc] init];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:main];
 
@@ -232,6 +232,12 @@
     } else {
         nav.navigationBar.barTintColor = UIColor.whiteColor;
     }
+    return nav;
+}
+
+// 通过校验后切换根控制器:导航控制器 + MainController 主页
+- (void)enterViewController {
+    UIViewController *nav = [[self class] mainNavigationController];
 
     // Scene 生命周期下 window 由 SceneDelegate 持有,优先用自身所在窗口,回退当前 key window
     UIWindow *window = self.view.window ?: [UIWindow currentKeyWindow];

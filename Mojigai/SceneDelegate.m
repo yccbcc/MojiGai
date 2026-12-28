@@ -20,8 +20,13 @@
     self.window = [[UIWindow alloc] initWithWindowScene:windowScene];
     self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
 
+    // 模拟器调试时跳过门禁页,直接进入 MainController 主页,省去每次输入密码
+#if TARGET_OS_SIMULATOR
+    self.window.rootViewController = [AccessControlController mainNavigationController];
+#else
     // 每次打开 app 先进入门禁页,通过后再由 AccessControlController 切换根控制器到 MainController 主页
     self.window.rootViewController = [[AccessControlController alloc] init];
+#endif
     [self.window makeKeyAndVisible];
 
     // 冷启动时通过分享进入的文件链接

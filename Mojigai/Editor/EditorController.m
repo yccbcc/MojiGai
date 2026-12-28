@@ -201,11 +201,14 @@ UIScrollViewDelegate
 
     if (textField == _rightTf){
         NSString *_leftText = _leftTf.text;
+        // 右栏输入 "1"/"2"/"3" 时取字典里对应的预设文本;其它输入按原样作为替换文本
         // 常量为 Base64 编码,使用前先解码成明文,否则替换会拿编码串去匹配
-        NSString *rightText1 = MojiDecodeBase64(@"5byg5pS555Sf");
-        NSString *rightText2 = MojiDecodeBase64(@"5LqR5bOw");
-        NSString *_rightText = [_rightTf.text isEqualToString:@"1"] ? rightText1 : _rightTf.text;
-        _rightText = [_rightText isEqualToString:@"2"] ? rightText2 : _rightText;
+        NSDictionary<NSString *, NSString *> *rightDict = @{
+            @"1": MojiDecodeBase64(@"5byg5pS555Sf") ?: @"",
+            @"2": MojiDecodeBase64(@"5pS555Sf") ?: @"",
+            @"3": MojiDecodeBase64(@"5LqR5bOw") ?: @""
+        };
+        NSString *_rightText = rightDict[_rightTf.text ?: @""] ?: _rightTf.text;
         if (_leftText.length > 0) {
             // 替换规则见 TextReplaceManager
             _textView.text = [TextReplaceManager replaceText:_textView.text leftText:_leftText rightText:_rightText];
