@@ -53,7 +53,7 @@
 - (void)configCollectionView {
     CGFloat screenW = UIScreen.mainScreen.bounds.size.width;
     CGFloat margin = 2;
-    NSInteger columns = 3;
+    NSInteger columns = 4;   // 图片列表一行 4 个,与图片相册页保持一致
     CGFloat itemW = floor((screenW - margin * (columns + 1)) / columns);
 
     UICollectionViewFlowLayout *layout = [[UICollectionViewFlowLayout alloc] init];

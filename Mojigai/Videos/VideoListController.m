@@ -61,10 +61,10 @@
 
 - (void)configCollectionView {
     CGFloat screenW = UIScreen.mainScreen.bounds.size.width;
-    CGFloat margin = 8;
-    NSInteger columns = 2;
+    CGFloat margin = 12;
+    NSInteger columns = 4;   // 视频列表一行 4 个,与外面的视频分组页保持一致
     CGFloat itemW = floor((screenW - margin * (columns + 1)) / columns);
-    CGFloat itemH = itemW * 0.72;
+    CGFloat itemH = ceil(itemW * 1.2);   // 4 列单元变窄:上方封面 + 下方两行文件名
 
     UICollectionViewFlowLayout *layout = [[UICollectionViewFlowLayout alloc] init];
     layout.itemSize = CGSizeMake(itemW, itemH);
@@ -224,7 +224,7 @@
 - (UICollectionViewCell *)collectionView:(UICollectionView *)collectionView cellForItemAtIndexPath:(NSIndexPath *)indexPath {
     UICollectionViewCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"VideoCell" forIndexPath:indexPath];
     cell.contentView.backgroundColor = [UIColor colorWithRed:0.95f green:0.95f blue:0.97f alpha:1.00f];
-    cell.layer.cornerRadius = 10;
+    cell.layer.cornerRadius = 8;
     cell.layer.masksToBounds = YES;
 
     // 封面区:有封面显示封面,没有则显示播放图标占位
@@ -235,7 +235,10 @@
         cover.clipsToBounds = YES;
         [cell.contentView addSubview:cover];
     }
-    cover.frame = CGRectMake(0, 0, cell.contentView.bounds.size.width, cell.contentView.bounds.size.height - 34);
+    CGFloat cellW = cell.contentView.bounds.size.width;
+    CGFloat cellH = cell.contentView.bounds.size.height;
+    // 4 列窄单元:底部留 28pt 给文件名(两行小字),其余全给封面
+    cover.frame = CGRectMake(0, 0, cellW, cellH - 28);
 
     NSString *path = self.videoPaths[indexPath.item];
     UIImage *thumb = [self thumbImageForPath:path];
@@ -257,12 +260,12 @@
         label = [[UILabel alloc] init];
         label.tag = 1202;
         label.textAlignment = NSTextAlignmentCenter;
-        label.font = [UIFont systemFontOfSize:12];
         label.textColor = UIColor.darkGrayColor;
         label.numberOfLines = 2;
         [cell.contentView addSubview:label];
     }
-    label.frame = CGRectMake(6, cell.contentView.bounds.size.height - 30, cell.contentView.bounds.size.width - 12, 26);
+    label.font = [UIFont systemFontOfSize:10];   // 4 列时单元窄,字号相应缩小
+    label.frame = CGRectMake(3, cellH - 27, cellW - 6, 24);
     label.text = [path lastPathComponent];
     return cell;
 }

@@ -36,7 +36,9 @@ typedef void (^VideoDownloadCompletionBlock)(BOOL success, NSString * _Nullable 
 + (VideoURLType)videoTypeForURLString:(NSString *)urlString;
 
 /// 下载 m3u8:转成 mp4 后保存到 Documents/videos/<folderName>
+/// title 是期望的视频名(来自网页标题);为空或清洗后为空时回退为时间戳命名
 - (void)downloadM3U8:(NSString *)m3u8URL
+               title:(nullable NSString *)title
         targetFolder:(NSString *)folderName
             progress:(nullable VideoDownloadProgressBlock)progressBlock
           completion:(nullable VideoDownloadCompletionBlock)completionBlock;

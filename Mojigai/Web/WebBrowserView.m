@@ -23,18 +23,28 @@
 @property (nonatomic, strong) TSWebView *wkWeb;
 // m3u8 下载候选列表(点「下载」时展示),URL 自动去重。由两个采集点共同填充:
 //
-// ① 网页网络请求监听 —— onNetworkRequest 过滤注入 JS 的上报后加入
-//    上报来源: XHR / fetch / 媒体元素 src(注入脚本统一经 messageHandlers 上报)
-//    命中条件(任一):
-//      - URL 含 .m3u8 或 .m3
-//      - 响应体以 #EXTM3U 或 #EXT-X- 开头(即使 URL 不像 m3u8,只要内容是 HLS 播放列表)
-//    注: 媒体元素消息的响应体为 nil,只能按 URL 判断;因注入脚本只上报 m3u8 地址,必然命中。
+// ① 网页网络请求监听 —— onNetworkRequest 收集(浏览页面期间实时触发)
+//    输入: 注入 JS 通过 messageHandlers 上报的请求,按 request.type 分来源标识:
+//          来源 1 = XHR/fetch(type 为 "xhr/fetch")
+//          来源 2 = 媒体元素 src(type 为 "media")
+//    收录: 每条上报各自独立判断,满足任一条件即收录(互不要求同时满足):
+//          a) URL(转小写后)含 ".m3u8" 或 ".m3u"
+//          b) 响应体(去首尾空白后)以 "#EXTM3U" 或 "#EXT-X-" 开头
+//    说明: 来源 2(媒体元素)响应体为 nil,只能命中 a;注入 JS 只上报 .m3u8 / .m3u 地址,故必命中 a
 //
-// ② 网页 HTML 解析 —— downloadClick 里从 document.documentElement.innerHTML 提取 video/source 的 src
+// ② 网页 HTML 解析 —— downloadClick 收集(点「下载」时一次性执行)
+//    来源 3 = HTML 解析
+//    输入: 页面加载完成时缓存的 documentElement.innerHTML 快照(pageHTMLString)
+//    收录: 正则匹配任意标签 src 属性值中含 ".m3u8" 的地址(不含 .m3u;快照之后的 DOM 变化不包含)
 @property (nonatomic, strong) NSMutableArray<NSString *> *m3u8UrlArray;
 // url -> 来源标识 NSNumber: 1=XHR/fetch, 2=媒体元素, 3=HTML解析(与 m3u8UrlArray 一一对应)
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *m3u8SourceDict;
 @property (nonatomic, copy) NSString *pageHTMLString;
+// 页面视频名:点「下载」时从 pageHTMLString 里取 class 含 py-3 的 h4 文本,
+// 作为 m3u8 转成 mp4 后的文件名;取不到为 nil,下载时回退为时间戳命名
+@property (nonatomic, copy, nullable) NSString *pageVideoTitle;
+// 点下载时的取数令牌:每次点下载自增,异步取 DOM 的回调与超时兜底只认最新一次,避免重复弹列表
+@property (nonatomic, assign) NSInteger downloadPrepareToken;
 @property (nonatomic, copy) NSString *resultString;
 // 视频下载工具:封装 m3u8 转码 / mp4 直下与进度回调(懒加载)
 @property (nonatomic, strong) VideoDownloadTool *downloadTool;
@@ -493,22 +503,76 @@ static WebBrowserView *sSharedBrowser = nil;
 }
 
 - (void)downloadClick:(UIButton *)btn {
-    // 先从当前网页原始 HTML 里正则提取 video/source 标签的 src（包含 .m3u8）
+    // 已有快照时先据快照补采候选(来源②:HTML 解析,补充网络监听没抓到的静态地址)
     if (self.pageHTMLString.length > 0) {
-        if (!self.m3u8UrlArray) {
-            self.m3u8UrlArray = [NSMutableArray array];
-            self.m3u8SourceDict = [NSMutableDictionary dictionary];
-        }
-        // 来源②:从当前网页 HTML 里提取 video/source 标签的 m3u8 src(补充网络监听没抓到的静态地址)
-        for (NSString *src in [HTMLTextTool extractM3U8URLsFromHTML:self.pageHTMLString]) {
-            if (![self.m3u8UrlArray containsObject:src]) {
-                [self.m3u8UrlArray addObject:src];
-                self.m3u8SourceDict[src] = @(3);   // 来源:3=HTML解析
-                NSLog(@"从 HTML 提取 m3u8 src: %@", src);
-            }
-        }
+        [self collectM3U8CandidatesFromHTML:self.pageHTMLString];
     }
 
+    // 已经拿到标题:直接展示下载列表
+    if (self.pageVideoTitle.length > 0) {
+        [self presentDownloadList];
+        return;
+    }
+    // 标题为空有两种常见原因——点得太早(页面快照还没回来)或标题由 JS 稍后渲染。
+    // 现取一次最新 DOM 再决定命名,避免无谓地落到时间戳;取完(或超时)再弹列表。
+    self.downloadPrepareToken += 1;
+    NSInteger token = self.downloadPrepareToken;
+    __weak typeof(self) weakSelf = self;
+    [self fetchLatestPageHTMLWithCompletion:^(NSString *html) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf || strongSelf.downloadPrepareToken != token) return;
+        strongSelf.downloadPrepareToken += 1;   // 作废本次令牌,后面的超时兜底不再弹
+        if (html.length > 0) {
+            [strongSelf collectM3U8CandidatesFromHTML:html];
+        }
+        [strongSelf presentDownloadList];
+    }];
+    // 兜底:JS 迟迟不回调时也要把列表弹出来(此时按时间戳命名)
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf || strongSelf.downloadPrepareToken != token) return;
+        strongSelf.downloadPrepareToken += 1;
+        [strongSelf presentDownloadList];
+    });
+}
+
+// 从一份 HTML 里补采 m3u8 候选与视频名(标题只在取到非空值时覆盖,避免用空值清掉已有标题)
+- (void)collectM3U8CandidatesFromHTML:(NSString *)html {
+    if (html.length == 0) return;
+    if (!self.m3u8UrlArray) {
+        self.m3u8UrlArray = [NSMutableArray array];
+        self.m3u8SourceDict = [NSMutableDictionary dictionary];
+    }
+    for (NSString *src in [HTMLTextTool extractM3U8URLsFromHTML:html]) {
+        if (![self.m3u8UrlArray containsObject:src]) {
+            [self.m3u8UrlArray addObject:src];
+            self.m3u8SourceDict[src] = @(3);   // 来源:3=HTML解析
+            NSLog(@"从 HTML 提取 m3u8 src: %@", src);
+        }
+    }
+    // 视频名:h4(class 含 py-3) → meta description → meta keywords,都取不到为 nil
+    NSString *title = [HTMLTextTool extractVideoTitleFromHTML:html];
+    if (title.length > 0) {
+        self.pageVideoTitle = title;
+    }
+}
+
+// 现取一份最新 DOM(innerHTML):点下载时页面可能刚提交、快照还没回来,或标题由 JS 稍后渲染
+- (void)fetchLatestPageHTMLWithCompletion:(void (^)(NSString * _Nullable html))completion {
+    __weak typeof(self) weakSelf = self;
+    [self.wkWeb evaluateJavaScript:@"document.documentElement.innerHTML" completionHandler:^(id _Nullable result, NSError * _Nullable error) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        NSString *html = [result isKindOfClass:[NSString class]] ? (NSString *)result : nil;
+        // 顺手把快照刷新成最新内容(copy 等兜底逻辑也用这份快照)
+        if (html.length > 0 && strongSelf) {
+            strongSelf.pageHTMLString = html;
+        }
+        if (completion) completion(html);
+    }];
+}
+
+// 展示下载选择页:列表展示所有候选,每行含来源与下载按钮(替代原来的 actionSheet)
+- (void)presentDownloadList {
     UIViewController *parent = [self parentViewController];
     if (!parent) return;
 
@@ -521,14 +585,15 @@ static WebBrowserView *sSharedBrowser = nil;
         return;
     }
 
-    // 下载选择页:列表展示所有候选,每行含来源与下载按钮(替代原来的 actionSheet)
     M3U8DownloadController *vc = [[M3U8DownloadController alloc] init];
     vc.m3u8Urls = [self.m3u8UrlArray copy];
     vc.sourceDict = [self.m3u8SourceDict copy];
+    // 标题随候选列表一起带出:点「下载」时下载选择页可能已关闭,先按值捕获
+    NSString *videoTitle = self.pageVideoTitle;
     __weak typeof(self) weakSelf = self;
     vc.onStartDownload = ^(NSString *m3u8URL, NSString *folderName) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
-        [strongSelf downloadVideoURL:m3u8URL type:VideoURLTypeM3U8 targetFolder:folderName];
+        [strongSelf downloadVideoURL:m3u8URL type:VideoURLTypeM3U8 title:videoTitle targetFolder:folderName];
     };
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
     nav.modalPresentationStyle = UIModalPresentationFullScreen;
@@ -539,7 +604,8 @@ static WebBrowserView *sSharedBrowser = nil;
 
 // 顶部「下载」列表与地址栏「下载」都经此:视图只把工具回调的进度 / 结果映射到下载按钮与 Toast,
 // 真正的网络下载 / m3u8 转码 / 落库都封装在 VideoDownloadTool 内。
-- (void)downloadVideoURL:(NSString *)urlString type:(VideoURLType)type targetFolder:(NSString *)folderName {
+// title 只在 m3u8 转 mp4 时用于命名(取自网页 h4 标题);为 nil 时由工具回退时间戳命名。
+- (void)downloadVideoURL:(NSString *)urlString type:(VideoURLType)type title:(nullable NSString *)title targetFolder:(NSString *)folderName {
     if (urlString.length == 0) return;
 
     UIButton *dlBtn = [self downloadButton];
@@ -571,7 +637,7 @@ static WebBrowserView *sSharedBrowser = nil;
     if (type == VideoURLTypeMP4) {
         [self.downloadTool downloadMP4:urlString targetFolder:folderName progress:progress completion:completion];
     } else {
-        [self.downloadTool downloadM3U8:urlString targetFolder:folderName progress:progress completion:completion];
+        [self.downloadTool downloadM3U8:urlString title:title targetFolder:folderName progress:progress completion:completion];
     }
 }
 
@@ -628,7 +694,7 @@ static WebBrowserView *sSharedBrowser = nil;
         [sheet addAction:[UIAlertAction actionWithTitle:title
                                                   style:UIAlertActionStyleDefault
                                                 handler:^(UIAlertAction *action) {
-            [self downloadVideoURL:urlString type:type targetFolder:folder];
+            [self downloadVideoURL:urlString type:type title:nil targetFolder:folder];
         }]];
     }
     [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
@@ -850,10 +916,11 @@ static WebBrowserView *sSharedBrowser = nil;
     [TSToast show:[NSString stringWithFormat:@"下载失败: %@", error.localizedDescription ?: @"未知错误"]];
 }
 
-// 清空当前积累的 m3u8 候选与来源标识(数组为 nil 时发消息也安全)
+// 清空当前积累的 m3u8 候选与来源标识(数组为 nil 时发消息也安全);视频名一并清掉,避免带到下一页
 - (void)clearM3U8Candidates {
     [self.m3u8UrlArray removeAllObjects];
     [self.m3u8SourceDict removeAllObjects];
+    self.pageVideoTitle = nil;
 }
 
 - (void)webView:(WKWebView *)webView didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
@@ -880,6 +947,9 @@ static WebBrowserView *sSharedBrowser = nil;
     // 由随后的 didFinishNavigation 重新填充;填充前点 copy 则安全地提示「暂无内容」。
     self.resultString = nil;
     self.pageHTMLString = nil;
+    self.pageVideoTitle = nil;
+    // 作废上一次点下载留下的异步取数,避免旧页面结果迟到后弹出列表
+    self.downloadPrepareToken += 1;
 }
 
 - (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
@@ -891,6 +961,11 @@ static WebBrowserView *sSharedBrowser = nil;
             self.pageHTMLString = result;
             if (self.resultString.length == 0) {
                 self.resultString = [HTMLTextTool filterHTML:result];
+            }
+            // 快照到手就顺手取一次视频名,点下载时大概率已有值(取不到留 nil,点下载会再补一次)
+            NSString *title = [HTMLTextTool extractVideoTitleFromHTML:result];
+            if (title.length > 0) {
+                self.pageVideoTitle = title;
             }
         }
     }];

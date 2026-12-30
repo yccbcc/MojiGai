@@ -18,6 +18,9 @@ static void * const kMP4ProgressKVOContext = (void *)&kMP4ProgressKVOContext;
 // mp4 直下:持有下载任务与进度回调,便于 KVO 上报进度、结束时统一清理
 @property (nonatomic, strong, nullable) NSURLSessionDownloadTask *mp4DownloadTask;
 @property (nonatomic, copy, nullable) VideoDownloadProgressBlock mp4ProgressBlock;
+
+// 把网页标题清洗成可用文件名,清洗后为空返回 nil(调用方回退时间戳命名)
++ (NSString *)safeFileNameFromTitle:(NSString *)title;
 @end
 
 @implementation VideoDownloadTool
@@ -36,6 +39,7 @@ static void * const kMP4ProgressKVOContext = (void *)&kMP4ProgressKVOContext;
 #pragma mark - m3u8(转 mp4)
 
 - (void)downloadM3U8:(NSString *)m3u8URL
+               title:(NSString *)title
         targetFolder:(NSString *)folderName
             progress:(VideoDownloadProgressBlock)progressBlock
           completion:(VideoDownloadCompletionBlock)completionBlock {
@@ -46,7 +50,11 @@ static void * const kMP4ProgressKVOContext = (void *)&kMP4ProgressKVOContext;
     [self removeOldCachedMP4Files];
 
     NSURL *outputURL = [[[NSFileManager defaultManager] URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask] firstObject];
-    NSString *fileName = [NSString stringWithFormat:@"%.0f.mp4", [[NSDate date] timeIntervalSince1970]];
+    // 有可用标题就用标题命名,清洗后为空(取不到标题)时回退为时间戳命名
+    NSString *safeTitle = [VideoDownloadTool safeFileNameFromTitle:title];
+    NSString *fileName = safeTitle.length > 0
+        ? [safeTitle stringByAppendingPathExtension:@"mp4"]
+        : [NSString stringWithFormat:@"%.0f.mp4", [[NSDate date] timeIntervalSince1970]];
     outputURL = [outputURL URLByAppendingPathComponent:fileName];
 
     // FFmpeg 统计回调只给出已处理时长(毫秒),缺总时长算不出真实百分比,
@@ -81,6 +89,40 @@ static void * const kMP4ProgressKVOContext = (void *)&kMP4ProgressKVOContext;
             [strongSelf deliverCompletion:completionBlock success:NO path:nil message:(copyError.localizedDescription ?: @"保存失败")];
         }
     }];
+}
+
+#pragma mark - 标题转文件名
+
+// 把网页里取到的标题清洗成可用文件名:去掉路径分隔符等非法字符、压空白、去首尾点号、限制长度。
+// 清洗后为空(或原标题为空/全是非法字符)时返回 nil,由调用方回退时间戳命名。
++ (NSString *)safeFileNameFromTitle:(NSString *)title {
+    NSString *name = [title stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (name.length == 0) return nil;
+
+    // 文件名非法字符 + 路径分隔符统一换成空格,避免建文件失败或写出到其他目录
+    NSCharacterSet *illegal = [NSCharacterSet characterSetWithCharactersInString:@"/\\:*?\"<>|\r\n\t"];
+    name = [[name componentsSeparatedByCharactersInSet:illegal] componentsJoinedByString:@" "];
+
+    // 连续空白压成一个空格,再去掉首尾空白
+    NSMutableArray<NSString *> *words = [NSMutableArray array];
+    for (NSString *word in [name componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]) {
+        if (word.length > 0) {
+            [words addObject:word];
+        }
+    }
+    name = [words componentsJoinedByString:@" "];
+
+    // 首尾的点号/空格会让文件变成隐藏文件或被系统忽略
+    name = [name stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@". "]];
+    if (name.length == 0) return nil;
+
+    // 按 UTF-8 字节把名字截到 200 字节以内,给「.mp4」和落库时的去重后缀留余量
+    NSMutableString *limited = [name mutableCopy];
+    while (limited.length > 0 && [limited lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > 200) {
+        [limited deleteCharactersInRange:[limited rangeOfComposedCharacterSequenceAtIndex:limited.length - 1]];
+    }
+    NSString *result = [limited stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@". "]];
+    return result.length > 0 ? result : nil;
 }
 
 #pragma mark - mp4(直接下载)
